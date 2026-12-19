@@ -149,10 +149,11 @@ resize();addEventListener('resize',resize);
 $('rotate').onclick=()=>{forceWide=!forceWide;release();resize()};
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{}};
 const held=new Set(),boostHeld=new Set();
+let furthest=0,chain=0,lastLanding=-Infinity;
 let takeoff=0,leap=false,passed=0,maxRange=0,totalTurns=0;
 let tuckPower=0;
 function release(){boostHeld.clear();$('boost').classList.remove('down');tuckPower=0;held.clear();jumpHeld.clear();$('jump').classList.remove('down');$('brake').classList.remove('down')}
-function points(){return floor(x/14)+bonus}
+function points(){return floor(furthest/14)+bonus}
 function show(m){
  mode=m;dirty=true;release();let menu=m==='menu',play=m==='run';
  $('entry').hidden=$('record').hidden=$('brand').hidden=!menu;
@@ -163,11 +164,12 @@ function show(m){
  if(!menu&&!play){
  let paused=m==='pause';
  document.querySelector('h2').textContent=paused?'途中小憩':'本次滑行';
- $('summary').innerHTML=(paused?'已暂停':reason)+'<br>'+points()+' 分　·　'+floor(x/14)+' 米<br>最远飞跃 '+maxRange+' 米　翻转 '+totalTurns+' 圈<br>最高分　'+best;
+ $('summary').innerHTML=(paused?'已暂停':reason)+'<br>'+points()+' 分　·　'+floor(furthest/14)+' 米<br>最远飞跃 '+maxRange+' 米　翻转 '+totalTurns+' 圈<br>最高分　'+best;
  $('again').textContent=paused?'继续滑行':'再滑一次'
  }
 }
 function reset(){
+ furthest=chain=0;lastLanding=-Infinity;
  takeoff=passed=maxRange=totalTurns=board=edging=fall=x=z=vz=queue=bonus=grace=count=land=0;v=315;lives=3;leap=false;seed=random()*7000;shield=flight=spin=turns=wobble=alertTime=tilt=0;air=false;zoom=.8;holes=[];stars=[];dust=[];joints=[{p:0,r:0,y:0,from:.42,to:.42}];lips=[];next=1880;generate();cameraY=terrain(0)
 }
 function start(){reset();show('run')}
@@ -207,18 +209,17 @@ function viableGap(edge,width,speed){
  let good=0;
  for(let lead=.12;lead<=.44;lead+=.04){
  let takeoff=edge-lead*speed,slope=skiSlope(takeoff),start=terrain(takeoff);
- let velocity=launchSpeed(speed,slope),end=lead+width/speed;
+ let velocity=speed*slope-360,end=lead+width/speed;
  let clear=true;
  for(let t=.08;t<end+.04;t+=.04){
  let p=takeoff+t*speed;
- if(start+velocity*t+560*t*t>terrain(p)-5){clear=false;break}
+ if(start+velocity*t+.5*G*t*t>terrain(p)-5){clear=false;break}
  }
  good=clear?good+1:0;
  if(good>=4)return true
  }
  return false
 }
-function launchSpeed(speed,slope){return clamp(slope*speed,-305,165)*(slope<0?.84:.52)-512}
 // The piste is a chain of tangents with rounded joins. Each block starts
 // with a kicker, continues through a long landing, then opens into rolling hills.
 let joints=[],lips=[];
@@ -246,35 +247,46 @@ function obstacle(kind,a,w,onLanding=false){
   for(let j=-2;j<=2;j++)stars.push({p:mid+j*54,h:128-j*j*14})
  }
 }
+// Rounded ramps separated by a landing long enough to carry momentum
+// into the trough. Pitch, run-up length and landing grade vary independently.
 function generate(){
- const keep=x-W*2-800;
+ const keep=furthest-W*2-3200;
  while(joints.length>2&&joints[1].p+joints[1].r<keep)joints.shift();
  while(lips.length&&lips[0]<keep)lips.shift();
  while(next<x+W*3.6+2400){
-  const p=next,level=min(1,count/6),pitch=count===0?.86:.76+random()*.29;
-  lips.push(p);
-  changeGrade(p-290,-pitch,148);
-  changeGrade(p,.24+random()*.065,50);
-  // A slower skier can take two separate jumps. A fast run-up clears both.
-  obstacle('rock',p+245,48,true);
-  obstacle('gap',p+690+level*80,105+level*34,true);
-  if(count&&pitch>.94)obstacle('rock',p+1205,54,true);
-  for(let j=1;j<=9;j++){
-   let d=j*130;
-   stars.push({p:p+d,h:40+320*sin(Math.PI*d/1260)})
+  const level=min(1,count/6),ramps=count===0?3:2+floor(random()*3);
+  let start=next;
+  for(let i=0;i<ramps;i++){
+   const first=!count&&!i,p=start;
+   const pitch=first?.82:.66+random()*.30;
+   const length=first?316:226+random()*113;
+   const descent=first?.39:.385+random()*.12;
+   lips.push(p);
+   changeGrade(p-length,-pitch,125+random()*22);
+   changeGrade(p,descent,36+random()*14);
+   obstacle('rock',p+220+random()*56,48,true);
+   obstacle('gap',p+635+level*83,102+level*32,true);
+   if(count&&pitch>.88&&descent>.4)obstacle('rock',p+1110,52,true);
+   // Keep the collectible arc in proportion to the expected jump.
+   const reach=clamp(2*809**2*(pitch+descent)/(G*(1+pitch*pitch))-145,1010,1510);
+   for(let j=1;j<10;j++){
+    let q=j/10;
+    stars.push({p:p+q*reach,h:24+(pitch+descent)*reach*q*(1-q)})
+   }
+   start=p+1940+random()*365+(descent-.32)*780;
+   if(i+1<ramps)start+=370;
   }
-  let start=p+2240;
   const hills=2+floor(random()*2);
   for(let i=0;i<hills;i++){
-   const length=2010+random()*320;
-   changeGrade(start,-.26-random()*.32,165);
-   changeGrade(start+435+random()*100,.23+random()*.27,180);
+   const length=2070+random()*310;
+   changeGrade(start,-.26-random()*.32,200);
+   changeGrade(start+485+random()*90,.23+random()*.27,200);
    changeGrade(start+1050,.045+random()*.115,175);
    if(i===hills-1){
-    obstacle('rough',start+695,795+random()*180)
+    obstacle('rough',start+695,830+random()*180)
    }else{
     obstacle('rock',start+26,47+random()*36);
-    let a=start+1220,w=105+random()*46+level*22;
+    let a=start+1280,w=105+random()*46+level*22;
     let gap=random()<.7&&viableGap(a,w,285)&&viableGap(a,w,750);
     obstacle(gap?'gap':'rock',a,gap?w:58)
    }
@@ -285,7 +297,7 @@ function generate(){
  }
 }
 function terrain(p,smooth=false){
- let y=baseHeight(p)+8*sin(p/115)+5*sin(p/64);
+ let y=baseHeight(p)+7*sin(p/137)+3*sin(p/95);
  if(!smooth)for(let o of holes)if(o.kind==='rough'&&p>o.a&&p<o.b){
  let d=p-o.a;
  y+=clamp(min(d,o.b-p)/92,0,1)*(20*sin(d/o.wave)+8*sin(d/16+o.phase))
@@ -297,23 +309,30 @@ function skiSlope(p){return (terrain(p+17)-terrain(p-17))/34}
 function flash(msg,d=1){message=msg;alertTime=d}
 function crash(msg){
  if(shield>0)return;
- reason=msg;lives--;save();spray(36);
+ chain=0;lastLanding=-Infinity;reason=msg;lives--;save();spray(36);
  fall=.68;fallAngle=tilt;
  flash(lives?msg+'　剩余 '+lives+' 条命':msg,1.45);
  shield=1.94;v=clamp(v*.58,195,318);air=false;
  z=vz=edging=spin=turns=queue=wobble=0;release()
 }
 function spray(n){for(let i=0;i<n;i++)dust.push({p:x-11,h:2,v:-random()*80,u:random()*108+18,l:.28+random()*.24})}
-// Positive slope is downhill. The push has finite force and builds gradually.
-// At low speed it can overcome gravity even on a steep bank. At high speed
-// it tapers off, so a climb consumes momentum even when pushing hard.
-function snowAcceleration(speed,slope,brake){
- const gravity=460*slope/Math.hypot(1,slope);
- if(brake)return gravity-780;
- const power=boostHeld.size?tuckPower:0;
- const drive=power*475/(1+speed/155);
- const drag=8+speed*speed*(.00022-.000102*power)+max(0,speed-690)**2*.00265;
- return gravity+drive-drag
+// One gravity scale for both the surface and free flight. y points down.
+// v is signed speed along the tangent on snow and horizontal velocity in air.
+const G=780;
+function groundStep(speed,slope,brake,dt){
+ const N=Math.hypot(1,slope);
+ const power=!brake&&boostHeld.size?tuckPower:0;
+ const push=power*820/(1+max(0,speed)/124);
+ const drive=speed+dt*(G*slope/N+push);
+ const drag=speed*speed*(.00021-.000034*power)+max(0,Math.abs(speed)-815)**2*.005;
+ // Static friction holds near zero. A brake opposes motion in either direction.
+ const loss=dt*(12/N+drag+(brake?835:0));
+ return Math.sign(drive)*max(0,Math.abs(drive)-loss)
+}
+function displayedSpeed(){return air?Math.hypot(v,vz):Math.abs(v)}
+function support(p,slope,vx){
+ const curvature=(skiSlope(p+11)-skiSlope(p-11))/22;
+ return (G-curvature*vx*vx)/Math.hypot(1,slope)
 }
 function tick(dt){
  routeTime+=dt;
@@ -322,97 +341,92 @@ function tick(dt){
  tuckPower=clamp(tuckPower+(driving?1.95:-5)*dt,0,1);
  edging=clamp(edging+(brake?2.65:-5.6)*dt,0,1);
  if(fall>0){
- fall=max(0,fall-dt);
- if(!fall&&!lives){show('end');return}
+  fall=max(0,fall-dt);
+  if(!fall&&!lives){show('end');return}
  }
  shield=max(0,shield-dt);alertTime-=dt;
- if(!air&&!fall)v=max(0,v+snowAcceleration(v,slope,brake)*dt);
- zoom+=(clamp(1.02-v*.00048,.51,.82)*(air&&leap?.75:1)-zoom)*dt*4.4;
- x+=v*dt;generate();
- let target=terrain(x+v*.065,true)*.73+terrain(x+155,true)*.27-max(0,z)*.45;
+ if(!air&&!fall){
+  v=groundStep(v,slope,brake,dt);
+  if(v<=0){chain=0;lastLanding=-Infinity}
+ }
+ const vx=air?v:v/Math.hypot(1,slope);
+ const load=support(x,slope,vx);
+ zoom+=(clamp(1.02-Math.abs(v)*.00048,.51,.82)*(air&&leap?.75:1)-zoom)*dt*4.4;
+ x+=vx*dt;generate();
+ let target=terrain(x+vx*.065,true)*.73+terrain(x+clamp(vx,-155,155),true)*.27-max(0,z)*.45;
  cameraY+=(target-cameraY)*dt*10;
  let ground=terrain(x),gap=false,rough=false,tip='',ahead=Infinity;
  for(let o of holes){
- let d=o.a-x;
- if(o.kind==='rough'){
- if(d>0)ahead=min(ahead,d);
- if(d<=0&&x<o.b)rough=true
- }
- if(o.kind==='gap'&&d<=0&&x<o.b)gap=true;
- if(!o.done&&x>o.b+6){o.done=true;if(!shield){bonus+=25;if(air&&z>20)passed++}}
+  let d=o.a-x;
+  if(o.kind==='rough'){
+   if(d>0)ahead=min(ahead,d);
+   if(d<=0&&x<o.b)rough=true
+  }
+  if(o.kind==='gap'&&d<=0&&x<o.b)gap=true;
+  if(!o.done&&x>o.b+6){o.done=true;if(!shield){bonus+=25;if(air&&z>20)passed++}}
  }
  if(!air&&!gap)grace=.10;else grace-=dt;
  let jump=queue>0&&grace>0;
  let surf=skiSlope(x),angle=Math.atan(surf);
- // The snow can push a skier uphill, but can't pull the skis down over a crest.
- let curve=(skiSlope(x+11)-skiSlope(x-11))/22;
- let load=(1120-curve*v*v)/Math.sqrt(1+surf*surf);
- let skip=rough&&load< -290&&land<.145&&!fall;
- let lip=!air&&!rough&&!gap&&v>425&&slope<-.36&&load< -70;
- if(!fall&&(jump||(!air&&(gap||lip||skip)))){
- leap=lip||jump&&slope<-.42&&v>440;takeoff=x;passed=0;
- air=true;airY=oldY-1;flight=spin=turns=0;board=Math.atan(slope);
- vz=leap?max(-974,slope*v-(jump?154:0)):jump?launchSpeed(v,slope):clamp(slope*v,-330,266);
- if(leap){spray(24);grace=0}
- if(jump){queue=grace=0;spray(13)}
+ // Lift off when the surface would have to pull the skier down.
+ let free=!air&&load<0&&land<.14;
+ if(!fall&&(jump||(!air&&(gap||free)))){
+  leap=!rough&&(free||jump)&&slope<-.36&&v>420;
+  takeoff=x;passed=0;
+  air=true;airY=oldY-1.6;flight=spin=turns=0;board=Math.atan(slope);
+  v=vx;vz=slope*vx-(jump?(leap?115:360):0);
+  if(leap||jump){spray(leap?24:13);grace=0}
+  if(jump)queue=0
  }
  queue-=dt;land=max(0,land-dt);
  if(air){
- flight+=dt;vz+=1120*dt;airY+=vz*dt;z=ground-airY;
- // Release the edge before touchdown so the skis follow the approaching slope.
- let pitch=clamp(Math.atan2(vz,v)*.37,-.48,.48);
- let reach=v*clamp(z/max(140,vz-v*surf),0,.16);
- let align=vz>0?clamp(1-z/102,0,.9):0;
- let targetPitch=pitch*(1-align)+Math.atan(skiSlope(x+reach))*align-edging*.49;
- board+=(targetPitch-board)*dt*11;
- // Do not start another rotation automatically without enough flight time.
- if(!spin&&jumpHeld.size&&flight>.12&&(!turns||airY+vz*.55+170<terrain(x+v*.55)))spin=.001;
- if(spin){spin+=dt/.57;if(spin>=1){turns++;spin=0}}
- if(z< -48&&gap){
- if(shield){air=false;z=0}else return crash('落入雪溪')
- }
- if(z<=0&&!gap){
- if(!shield&&z< -18)return crash('撞上冰岸');
- if(!shield&&spin>.095&&spin<.89)return crash('翻转未落稳');
- if(spin>=.89)turns++;
-
- // Impact perpendicular to the slope matters more than absolute falling speed.
- let impact=max(0,(vz-v*surf)/Math.sqrt(1+surf*surf));
- let error=Math.abs(board-angle);
- if(!shield){
- let absorb=leap&&!rough&&surf>.08&&error<.42?415:0;
- let shock=max(0,(impact-519-absorb)/555)+max(0,error-.34)*.90;
- if(rough){
- // Following a convex lip, the skis can lose contact. Landings in quick
- // succession use up the rider's remaining ability to absorb the next hit.
- shock+=max(0,impact-184)/(flight>.56?1910:934)+max(0,v-325)*min(flight,.45)/740;
- }
- if(impact>270)shock+=edging*(rough?.58:.26);
- wobble+=shock;
- if(wobble>=1)return crash(error>.72?'雪板卡刃翻倒':'落地冲击过大')
- }
- // Resolve part of landing velocity along the snow. A downslope landing
- // carries more speed out than touching down against the next incline.
- if(!shield&&flight>.24&&x-takeoff>28){
- let range=floor((x-takeoff)/14);maxRange=max(maxRange,range);totalTurns+=turns;bonus+=turns*150+max(0,passed-1)*80;
- if(leap||turns)flash((turns?turns*360+'°　':'')+'飞越 '+range+' 米'+(passed?'　跨过 '+passed+' 处':''),1.12)
- }
- if(flight>.24&&!rough&&!shield){
- let transfer=surf*(vz-v*surf)/(1+surf*surf);
- v=max(0,v+clamp(transfer*.26,-48,54))
- }
- air=false;z=vz=spin=turns=0;land=.18;spray(22)
- }
- }else if(v>34&&random()<dt*(brake?104:58)*min(v/330,1))spray(brake?3:1);
- // Sustained edge pressure reduces suspension travel. Releasing the edge
- // through troughs lets the legs extend and restores a centered stance.
- if(rough&&!air&&!shield){
- let pressure=max(0,load-1120)/1120;
- let slip=edging*edging*(.20+Math.abs(surf)*.66+pressure*.41);
- wobble+=dt*(pressure*(.78+tuckPower*.44)+slip-.57)
- }else wobble-=dt*(air?.21:1.5);
+  flight+=dt;airY+=vz*dt+.5*G*dt*dt;vz+=G*dt;z=ground-airY;
+  const pitch=clamp(Math.atan2(vz,Math.abs(v))*.43,-.59,.59);
+  let reach=v*clamp(z/max(140,vz-v*surf),0,.16);
+  let align=vz>v*surf?clamp(1-z/115,0,.96):0;
+  let targetPitch=pitch*(1-align)+Math.atan(skiSlope(x+reach))*align-edging*.49;
+  board+=(targetPitch-board)*dt*9;
+  if(!spin&&jumpHeld.size&&flight>.12&&airY+vz*.56+.5*G*.56**2<terrain(x+v*.56))spin=.001;
+  if(spin){spin+=dt/.57;if(spin>=1){turns++;spin=0}}
+  if(z< -48&&gap){
+   if(shield){air=false;z=0}else return crash('落入雪溪')
+  }
+  if(z<=0&&!gap){
+   if(!shield&&z< -21)return crash('撞上冰岸');
+   const n=Math.hypot(1,surf);
+   const normal=max(0,(vz-v*surf)/n);
+   const along=(v+vz*surf)/n;
+   const error=Math.acos(clamp(cos(board-2*Math.PI*spin-angle),-1,1));
+   // Only normal impact and ski misalignment cost balance, on every surface.
+   if(!shield){
+    if(error>1.28)return crash(spin?'翻转未落稳':'雪板卡刃翻倒');
+    const shock=max(0,(normal-469)/540)+max(0,error-.18)*(.92+Math.abs(along)/720);
+    wobble+=shock;
+    if(wobble>=1)return crash(error>.7?'雪板卡刃翻倒':'落地冲击过大')
+   }
+   if(spin>=.85)turns++;
+   if(!shield&&flight>.24&&x>max(takeoff+28,furthest)){
+    let range=floor((x-takeoff)/14);
+    maxRange=max(maxRange,range);totalTurns+=turns;bonus+=turns*150+max(0,passed-1)*80;
+    if(leap&&range>28){
+     chain=takeoff-lastLanding<2220?chain+1:1;
+     lastLanding=x;bonus+=100*(chain-1)
+    }else chain=0;
+    if(leap||turns)flash((chain>1?chain+' 连飞　':'')+(turns?turns*360+'°　':'')+'飞越 '+range+' 米',1.05)
+   }
+   v=along;
+   air=false;z=vz=spin=turns=0;land=.18;spray(normal>260?22:6)
+  }
+ }else if(Math.abs(v)>34&&random()<dt*(brake?104:58)*min(Math.abs(v)/330,1))spray(brake?3:1);
+ // Compression builds only above the legs' suspension range. Impacts can
+ // accumulate before the skier has recovered, even on a smooth piste.
+ if(!air&&!shield){
+  const overload=max(0,load/G-1.9);
+  wobble+=dt*(overload*(.48+edging*.86+tuckPower*.16)-.94)
+ }else wobble-=dt*.42;
  wobble=clamp(wobble,0,1);
  if(wobble>=1)return crash(edging>.5?'横刹卡刃翻倒':'连续颠簸失衡');
+ furthest=max(furthest,x);
  tilt=air?board-Math.PI*2*spin:angle+wobble*sin(t*22)*.32;
  if(fall){
  let f=1-fall/.68;
@@ -423,10 +437,11 @@ function tick(dt){
  for(let o of holes)if(!shield&&o.kind==='rock'&&x>o.a-6&&x<o.b+6&&z<31)return crash('撞上了岩石');
  for(let s of stars)if(!s.got&&Math.abs(s.p-x)<33&&Math.abs(s.h-z-19)<49){s.got=true;bonus+=10}
  for(let p of dust){p.p+=p.v*dt;p.h+=p.u*dt;p.u-=210*dt;p.l-=dt}
- dust=dust.filter(p=>p.l>0);holes=holes.filter(o=>o.b>x-W-100);stars=stars.filter(s=>s.p>x-W-40);
+ dust=dust.filter(p=>p.l>0);holes=holes.filter(o=>o.b>furthest-W*2-3200);stars=stars.filter(s=>s.p>furthest-W*2-3200);
  best=max(best,points());
 
  if(shield&&alertTime>0)tip=message;
+ else if(!air&&v< -10&&!brake)tip='倒滑中　按住加速向前蹬雪';
  else if(!air&&v<65&&!brake&&!driving)tip='按住加速　向前蹬雪';
  else if(!shield&&rough)tip=edging>.56?'松开刹车　顺坡落地':wobble>.52?'重心不稳　轻跳越过波峰':'起伏路段　点刹或轻跳';
  else if(!shield&&ahead<v*1.55)tip='前方颠簸　提前减速，入坡松刹';
@@ -689,7 +704,7 @@ function rider(a,b,scale,angle=tilt){
  c.lineCap='round';c.lineJoin='round';
  path('M-28 -2 Q-12 0 21 -2 Q26 -2 29 -6','#57606a',1.8);
  path('M-25 0 Q-13 2 25 0 Q31 0 34 -5',ink,2);
- let stride=!air&&v<330?tuckPower*(1-v/330)*sin(t*8):0;
+ let stride=!air&&v<330?tuckPower*(1-max(0,v)/330)*sin(t*8):0;
  let squat=z>0?5:tuckPower*4+stride*3+edging*6+land*26+sin(t*4)*.8;
  path('M6 -3 L9 -13 L-4 '+(-21+squat),'#30363a',5);
  path('M-5 -3 L0 -12 L-6 '+(-21+squat),ink,6);
@@ -864,7 +879,7 @@ function track(W,H,k){
  path('M-9 6L1 14L-9 22M2 6L12 14L2 22','#cc4828cf',4);c.restore()
  }
 }
- if(!air){
+ if(!air&&v>0){
  let from=0;
  for(let o of holes)if(o.kind==='gap'&&o.a<x)from=max(from,sx(o.b));
  c.beginPath();for(let a=from;a<px-6;a+=5)c.lineTo(a,y(a)+4);
@@ -916,7 +931,7 @@ function paint(){
  c.fillStyle='#16232e99';c.fillRect(W/2-62,H*.33,124,6);
  c.fillStyle=wobble>.52?'#ec533e':'#ffdba6';c.fillRect(W/2-62,H*.33,124*wobble,6)
  }
- label('score',String(points()));label('stats',floor(x/14)+' m　'+Math.ceil(v*3.6/14)+' km/h')
+ label('score',String(points()));label('stats',floor(furthest/14)+' m　'+(v< -1?'← ':'')+Math.ceil(displayedSpeed()*3.6/14)+' km/h')
  }
 }
 reset();show('menu');
